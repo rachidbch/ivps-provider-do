@@ -36,7 +36,10 @@ runcmd:
       > /etc/apt/sources.list.d/zabbly-incus-stable.list
   - apt-get update -y
   - apt-get install -y incus
-  - incus admin init --auto --network-address=0.0.0.0 --network-port=8443
+  # Incus API on the tailnet address only (ivps ADR-043): never 0.0.0.0,
+  # so the public internet cannot reach port 8443. Set after 'tailscale up'.
+  - incus admin init --auto
+  - incus config set core.https_address "$(tailscale ip -4):8443"
 
   # Bridge DNS. Keep *.incus records (dns.mode=managed), but point the DHCP
   # search suffix at the tailnet domain. Reason: with the internal .incus
@@ -58,6 +61,11 @@ runcmd:
       apt-get install -y caddy
       # API-managed Caddy: the packaged caddy-api.service resumes autosave.json
       # and has no Caddyfile reload that could wipe ivps routes (ivps ADR-019).
+      # The resumed config binds the Tailscale IP, which can appear after
+      # Caddy's boot-time bind: order after tailscaled and retry on failure.
+      install -d /etc/systemd/system/caddy-api.service.d
+      printf '[Unit]\nAfter=tailscaled.service\nWants=tailscaled.service\nStartLimitIntervalSec=0\n[Service]\nRestart=on-failure\nRestartSec=2\nRestartSteps=5\nRestartMaxDelaySec=60\n' > /etc/systemd/system/caddy-api.service.d/ivps-restart.conf
+      systemctl daemon-reload
       systemctl disable --now caddy
       systemctl enable --now caddy-api
       echo 'TS_PERMIT_CERT_UID=caddy' >> /etc/default/tailscaled
